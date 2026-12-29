@@ -151,25 +151,82 @@ def _find_z(mu, r1_norm, r2_norm, A, tof, M, is_low_path, numiter, atol, rtol):
     root1 = (-b + sqrt_disc) / (2.0 * a)
     root2 = (-b - sqrt_disc) / (2.0 * a)
 
-    if abs(root1.imag) > atol + rtol * abs(root1.real) or abs(
-        root2.imag
-    ) > atol + rtol * abs(root2.real):
+    # The time of flight has a single minimum between z_min and z_max, so each
+    # solution lies on its own side of it.
+    z_tof_min = _z_at_minimum_tof(z_min, z_max, mu, r1_norm, r2_norm, A)
+    if tof < _tof_at_z(z_tof_min, mu, r1_norm, r2_norm, A):
         raise ValueError("No feasible solution, try lower M!")
 
-    r1r = root1.real
-    r2r = root2.real
-    if r1r > r2r:
-        r1r, r2r = r2r, r1r
+    if is_low_path:
+        z = min(root1.real, root2.real)
+        z_far, z_near = z_min, z_tof_min
+    else:
+        z = max(root1.real, root2.real)
+        z_far, z_near = z_max, z_tof_min
+    return _refine_bracketed_root(
+        z, z_far, z_near, mu, r1_norm, r2_norm, A, tof, numiter, atol, rtol
+    )
 
-    refined_lo = _refine_single_root(
-        r1r, z_min, z_max, mu, r1_norm, r2_norm, A, tof, numiter, atol, rtol
-    )
-    refined_hi = _refine_single_root(
-        r2r, z_min, z_max, mu, r1_norm, r2_norm, A, tof, numiter, atol, rtol
-    )
-    if refined_lo > refined_hi:
-        refined_lo, refined_hi = refined_hi, refined_lo
-    return refined_lo if is_low_path else refined_hi
+
+@jit(cache=True, fastmath=True)
+def _z_at_minimum_tof(z_min, z_max, mu, r1_norm, r2_norm, A):
+    """Find the z of the minimum time of flight with a golden-section search."""
+    ratio = 0.5 * (np.sqrt(5.0) - 1.0)
+    lower, upper = z_min, z_max
+    z_a = upper - ratio * (upper - lower)
+    z_b = lower + ratio * (upper - lower)
+    tof_a = _tof_at_z(z_a, mu, r1_norm, r2_norm, A)
+    tof_b = _tof_at_z(z_b, mu, r1_norm, r2_norm, A)
+    while upper - lower > 1e-8 * z_max:
+        if tof_a < tof_b:
+            upper, z_b, tof_b = z_b, z_a, tof_a
+            z_a = upper - ratio * (upper - lower)
+            tof_a = _tof_at_z(z_a, mu, r1_norm, r2_norm, A)
+        else:
+            lower, z_a, tof_a = z_a, z_b, tof_b
+            z_b = lower + ratio * (upper - lower)
+            tof_b = _tof_at_z(z_b, mu, r1_norm, r2_norm, A)
+    return z_a if tof_a < tof_b else z_b
+
+
+@jit(cache=True, fastmath=True)
+def _refine_bracketed_root(
+    z, z_far, z_near, mu, r1_norm, r2_norm, A, tof, numiter, atol, rtol
+):
+    """
+    Refine the only root between z_far and z_near.
+
+    The time of flight is above the target next to z_far and below it at z_near.
+    The contours never leave this interval, so they can not enclose the other
+    root. If the candidate is not good enough for them to converge, the interval
+    is bisected to get a better one.
+    """
+    z_low, z_high = min(z_far, z_near), max(z_far, z_near)
+    if z_low < z < z_high:
+        for _ in range(2):
+            center = z
+            radius = 0.5 * min(center - z_low, z_high - center, 4.0)
+            moments = _contour_integrals(
+                center, radius, mu, r1_norm, r2_norm, A, tof, 1, numiter
+            )
+            root = moments[1] / moments[0]
+            if abs(root - center) >= radius or abs(root.imag) > atol + rtol * abs(
+                root.real
+            ):
+                break
+            z = root.real
+        else:
+            if abs(_tof_at_z(z, mu, r1_norm, r2_norm, A) - tof) <= rtol * tof:
+                return z
+
+    while True:
+        z = 0.5 * (z_far + z_near)
+        if z == z_far or z == z_near:
+            return z
+        if _tof_at_z(z, mu, r1_norm, r2_norm, A) > tof:
+            z_far = z
+        else:
+            z_near = z
 
 
 @jit(cache=True, fastmath=True)
