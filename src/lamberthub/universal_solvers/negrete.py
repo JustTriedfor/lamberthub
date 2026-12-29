@@ -50,7 +50,8 @@ def negrete2024(
     atol: float
         Absolute tolerance used when checking if a multi-revolution root is real.
     rtol: float
-        Relative tolerance used when checking if a multi-revolution root is real.
+        Relative tolerance used when checking if a multi-revolution root is real
+        and gives the time of flight.
     full_output: bool
         If True, the number of quadrature points and time per point are also returned.
 
@@ -71,6 +72,9 @@ def negrete2024(
     root of the universal-variable time-of-flight equation is recovered from
     contour integrals in the complex plane. The integrals are approximated with
     the composite trapezoidal rule.
+
+    For multi-revolution transfers, each root is refined on its own side of the
+    minimum time of flight, with bisection as a fallback.
 
     References
     ----------
@@ -197,7 +201,7 @@ def _refine_bracketed_root(
     Refine the only root between z_far and z_near.
 
     The time of flight is above the target next to z_far and below it at z_near.
-    The contours never leave this interval, so they can not enclose the other
+    The contours never leave this interval, so they cannot enclose the other
     root. If the candidate is not good enough for them to converge, the interval
     is bisected to get a better one.
     """
